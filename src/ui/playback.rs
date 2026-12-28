@@ -176,10 +176,7 @@ impl App {
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
     fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
-        self.lyric_prefs
-            .choose(id, set)
-            .and_then(|p| set.get(p))
-            .or_else(|| self.lyrics_custom.then(|| set.sources.first()).flatten())
+        set.selected(id, self)
     }
 
     /// Lyrics have loaded, and no enabled source has any.
@@ -1332,7 +1329,7 @@ impl App {
         self.lyric_view.reset();
         let held = match &self.lyrics {
             Some((id, set)) if *id == playing.id => {
-                if set.sources.is_empty() { Held::Empty } else { Held::Lyrics }
+                if set.original.sources.is_empty() { Held::Empty } else { Held::Lyrics }
             }
             _ => Held::Nothing,
         };

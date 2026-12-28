@@ -83,7 +83,6 @@ use souvlaki::MediaControlEvent;
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
 use crate::link::Link;
-use crate::lyrics::LyricsSet;
 use crate::media::Media;
 use crate::model::{Card, Chip, Shelf, Target, Track};
 use crate::shader::Background;
@@ -1260,7 +1259,7 @@ pub struct App {
     /// The mini player: the window shrunk to a strip.
     mini: mini::Mini,
     /// Every source's lyrics for the current song (by video ID).
-    lyrics: Option<(String, LyricsSet)>,
+    lyrics: Option<(String, lyric_prefs::SongLyrics)>,
     /// Whether the current song's lyrics were manually chosen or imported by the user.
     lyrics_custom: bool,
     /// Monotonic counter for matching manual lyrics search responses.

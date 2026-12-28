@@ -4356,6 +4356,10 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             });
         }
         divider(ui);
+        setting_row(ui, tr!("settings-traditional-chinese"), Some(tr!("settings-traditional-chinese-desc")), |ui| {
+            toggle(ui, &mut app.lyric_prefs.traditional_chinese, tr!("settings-traditional-chinese"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-translation"), Some(tr!("settings-translation-desc")), |ui| {
             toggle(ui, &mut app.show_trans, tr!("settings-translation"));
         });

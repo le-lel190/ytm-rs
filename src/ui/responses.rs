@@ -628,7 +628,7 @@ impl App {
                         available.iter().map(|p| p.key()).collect::<Vec<_>>().join(", "),
                         missing.join(", ")
                     );
-                    self.lyrics = Some((video_id, lyrics));
+                    self.lyrics = Some((video_id, super::lyric_prefs::SongLyrics::new(lyrics)));
                     self.lyrics_custom = custom;
                 }
             }
@@ -647,7 +647,7 @@ impl App {
                     return;
                 }
                 if self.playing_id() == Some(video_id.as_str()) {
-                    self.lyrics = Some((video_id, lyrics));
+                    self.lyrics = Some((video_id, super::lyric_prefs::SongLyrics::new(lyrics)));
                     self.lyrics_custom = true;
                     self.lyrics_extras = None;
                     // The picked lyrics may share a source key with what was shown before,
@@ -664,9 +664,7 @@ impl App {
                     && *id == video_id
                 {
                     for (provider, credit) in credits {
-                        if let Some(l) = set.sources.iter_mut().find(|l| l.provider == provider && l.unison.as_ref().is_some_and(|c| c.submitter.is_none())) {
-                            l.unison = Some(credit);
-                        }
+                        set.credit(provider, credit);
                     }
                 }
             }

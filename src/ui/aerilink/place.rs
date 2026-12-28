@@ -550,7 +550,7 @@ impl App {
             if is_video_id(&track.id) {
                 self.want_lyrics(track);
             } else {
-                self.lyrics = Some((track.id, Default::default()));
+                self.lyrics = Some((track.id, super::super::lyric_prefs::SongLyrics::new(Default::default())));
             }
         }
     }

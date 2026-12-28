@@ -2342,7 +2342,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
 /// Unison's credit, when it's the pill's turn to show it.
 fn pill_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
     let (id, set) = app.lyrics.as_ref()?;
-    let lyrics = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p))?;
+    let lyrics = set.selected(id, app)?;
     if lyrics.sync == crate::lyrics::Sync::None {
         return None;
     }
@@ -2409,7 +2409,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_live = false;
         return;
     };
-    let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else {
+    let Some(lyrics) = set.shown(id, app) else {
         app.mini.pill_lyric_live = false;
         return;
     };
@@ -2506,7 +2506,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-loading-lyrics"));
     };
-    let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else {
+    let Some(lyrics) = set.shown(id, app) else {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-no-lyrics"));
     };

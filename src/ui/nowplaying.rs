@@ -2403,7 +2403,7 @@ pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Tr
 /// The line being sung over the bottom of the video, in a small frosted pill.
 fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
     let Some((id, set)) = app.lyrics.as_ref() else { return };
-    let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
+    let Some(lyrics) = set.shown(id, app) else { return };
     // As the lyrics panel has it: what's audible, on the listener's timing.
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let t = ((pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word)) * 1000.0) as i32;
@@ -2681,12 +2681,7 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
     };
     let hide_break_only = app.lyric_prefs.style(app.look()).hide_instrumental_only;
     let mut open_search = false;
-    let chosen = app
-        .lyric_prefs
-        .choose(&id, &set)
-        .and_then(|p| set.get(p))
-        .or_else(|| app.lyrics_custom.then(|| set.sources.first()).flatten())
-        .filter(|l| !hide_break_only || !l.lines.iter().all(|x| x.instrumental));
+    let chosen = set.shown(&id, app).filter(|l| !hide_break_only || !l.lines.iter().all(|x| x.instrumental));
     if let Some(lyrics) = chosen {
         let panel = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 4.0));
         if lyrics.sync == Sync::None {
@@ -3059,11 +3054,11 @@ pub(super) fn sleep_row(app: &mut App, ui: &mut Ui) {
 fn lyric_options(app: &mut App, ui: &mut Ui) {
     if let Some((id, set)) = app.lyrics.as_ref() {
         let id = id.clone();
-        let available = app.lyric_prefs.available(set);
+        let available = app.lyric_prefs.available(&set.original);
         let shown = app
             .lyric_prefs
-            .choose(&id, set)
-            .or_else(|| app.lyrics_custom.then(|| set.sources.first().map(|l| l.provider)).flatten());
+            .choose(&id, &set.original)
+            .or_else(|| app.lyrics_custom.then(|| set.original.sources.first().map(|l| l.provider)).flatten());
         if let Some(shown) = shown {
             let n = available.len();
             let mut pick = None;
@@ -3079,7 +3074,7 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
                     }
                 }
             });
-            let lang = set.get(shown).and_then(|l| l.language.as_deref());
+            let lang = set.original.get(shown).and_then(|l| l.language.as_deref());
             let asked = app.lyric_prefs.target_for(lang);
             let effective = app
                 .lyrics_extras
@@ -3107,7 +3102,7 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
                 app.lyric_prefs.set_song_offset(&id, shown, off - 0.1);
             }
             if let Some(p) = pick.filter(|p| *p != shown) {
-                app.lyric_prefs.pick(&id, set, p);
+                app.lyric_prefs.pick(&id, &set.original, p);
                 crate::downloads::lyrics_picked(&id);
                 log::info!("lyrics: showing {} ({}/{}) by choice", p.key(), available.iter().position(|x| *x == p).map_or(0, |i| i + 1), n);
                 app.lyric_view.reset();

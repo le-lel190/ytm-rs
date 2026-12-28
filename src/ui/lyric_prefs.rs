@@ -2,9 +2,10 @@
 //! source order (some switched off) with a per-song pick, translation language, and
 //! timing offsets. Also the smoothed clock the lyrics follow.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::lyrics::{Line, LyricsSet, Provider, SyncKind};
+use crate::lyrics::{Line, Lyrics, LyricsSet, Provider, SyncKind};
 use crate::preset::{LyricStyle, Preset, Weight};
 
 /// Offsets are seconds taken off the lyrics clock: positive shows lyrics later.
@@ -14,6 +15,7 @@ pub struct Prefs {
     /// Used when the lyrics are already in `target`.
     pub fallback_target: Option<String>,
     pub skip_romanization: BTreeSet<&'static str>,
+    pub traditional_chinese: bool,
     pub skip_translation: BTreeSet<&'static str>,
     pub global_offset: f32,
     pub word_trim: f32,
@@ -31,6 +33,113 @@ pub struct Prefs {
     /// The theme whose lyrics look the lyrics take (its fonts, sweep, glow, blur and
     /// breaks), the rest of the app keeping its own. `None`: the theme in use.
     pub look: Option<String>,
+}
+
+/// The original lyrics and their lazily converted display copies.
+///
+/// Translation and romanization requests continue to use the original source text;
+/// conversion is only applied to what is rendered.
+#[derive(Default)]
+pub struct SongLyrics {
+    pub original: LyricsSet,
+    scripts: HashMap<Provider, Script>,
+}
+
+struct Script {
+    language: Option<String>,
+    traditional: OnceCell<Lyrics>,
+}
+
+impl Script {
+    fn new(lyrics: &Lyrics) -> Self {
+        let tag = base_language(lyrics.language.as_deref().unwrap_or_default()).to_ascii_lowercase();
+        let language = match tag.as_str() {
+            "" | "und" => {
+                let lines = lyrics.lines.iter().filter(|line| !line.instrumental).map(|line| line.text.as_str());
+                dominant_chinese(lines).then(|| "zh".to_owned())
+            }
+            "cmn" | "yue" | "zho" | "chi" => Some("zh".into()),
+            _ => Some(tag),
+        };
+        Self { language, traditional: OnceCell::new() }
+    }
+
+    fn display<'a>(&'a self, lyrics: &'a Lyrics, traditional: bool) -> &'a Lyrics {
+        if traditional && self.language.as_deref() == Some("zh") {
+            self.traditional.get_or_init(|| traditional_lyrics(lyrics))
+        } else {
+            lyrics
+        }
+    }
+}
+
+impl SongLyrics {
+    pub fn new(original: LyricsSet) -> Self {
+        let scripts = original.sources.iter().map(|l| (l.provider, Script::new(l))).collect();
+        Self { original, scripts }
+    }
+
+    pub fn selected(&self, id: &str, app: &super::App) -> Option<&Lyrics> {
+        app.lyric_prefs
+            .choose(id, &self.original)
+            .and_then(|p| self.original.get(p))
+            .or_else(|| app.lyrics_custom.then(|| self.original.sources.first()).flatten())
+    }
+
+    pub fn shown(&self, id: &str, app: &super::App) -> Option<&Lyrics> {
+        let lyrics = self.selected(id, app)?;
+        Some(self.scripts[&lyrics.provider].display(lyrics, app.lyric_prefs.traditional_chinese))
+    }
+
+    pub fn credit(&mut self, provider: Provider, credit: crate::lyrics::UnisonCredit) {
+        if let Some(l) = self.original.sources.iter_mut().find(|l| l.provider == provider && l.unison.as_ref().is_some_and(|c| c.submitter.is_none())) {
+            self.scripts.get_mut(&provider).unwrap().traditional.take();
+            l.unison = Some(credit);
+        }
+    }
+}
+
+fn dominant_chinese<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
+    let mut chinese = 0;
+    let mut other = 0;
+    for line in lines {
+        match crate::translate::script_language(line) {
+            Some("zh") => chinese += 1,
+            Some("ja" | "ko") => other += 2,
+            Some(_) => other += 1,
+            None => {}
+        }
+    }
+    chinese > other
+}
+
+fn traditional_lyrics(original: &Lyrics) -> Lyrics {
+    thread_local! {
+        static CONVERTER: OnceCell<zhhz::Converter> = const { OnceCell::new() };
+    }
+    let convert = |text: &str| CONVERTER.with(|c| c.get_or_init(|| zhhz::Converter::new(zhhz::Config::S2tw)).convert(text));
+    let mut lyrics = original.clone();
+    for line in lyrics.lines.iter_mut().filter(|l| !l.instrumental) {
+        line.text = convert(&line.text);
+        if line.parts.is_empty() {
+            continue;
+        }
+        // Convert across syllable boundaries (头发 → 頭髮, 出发 → 出發), then put
+        // the characters back on the original vocal timings.
+        let joined: String = line.parts.iter().map(|p| p.text.as_str()).collect();
+        let converted = convert(&joined);
+        if joined.chars().count() == converted.chars().count() {
+            let mut chars = converted.chars();
+            for part in &mut line.parts {
+                part.text = chars.by_ref().take(part.text.chars().count()).collect();
+            }
+        } else {
+            for part in &mut line.parts {
+                part.text = convert(&part.text);
+            }
+        }
+    }
+    lyrics
 }
 
 /// The range and step of the lyrics text size setting.
@@ -107,6 +216,7 @@ impl Prefs {
             target: get("lyric_lang").filter(|l| !l.is_empty()).unwrap_or_else(|| "en".into()),
             fallback_target: get("lyric_fallback_lang").filter(|l| !l.is_empty()),
             skip_romanization: skipped("lyric_skip_romanization"),
+            traditional_chinese: get("lyric_traditional_chinese").is_some_and(|v| v == "1"),
             skip_translation: skipped("lyric_skip_languages"),
             global_offset: num("lyric_offset"),
             word_trim: num("lyric_trim_word"),
@@ -162,6 +272,7 @@ impl Prefs {
         storage.set_string("lyric_lang", self.target.clone());
         storage.set_string("lyric_fallback_lang", self.fallback_target.clone().unwrap_or_default());
         storage.set_string("lyric_skip_romanization", self.skip_romanization.iter().copied().collect::<Vec<_>>().join(","));
+        storage.set_string("lyric_traditional_chinese", if self.traditional_chinese { "1" } else { "0" }.into());
         storage.set_string("lyric_skip_languages", self.skip_translation.iter().copied().collect::<Vec<_>>().join(","));
         storage.set_string("lyric_offset", format!("{:.1}", self.global_offset));
         storage.set_string("lyric_trim_word", format!("{:.1}", self.word_trim));
@@ -313,6 +424,31 @@ fn saved_offset_key(k: String) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn traditional_chinese_conversion_preserves_timing_and_converts_syllable_context() {
+        let original = Lyrics {
+            lines: vec![Line {
+                text: "音乐和头发".into(),
+                parts: vec![
+                    crate::lyrics::Part { start: 0, dur: 0, text: "音乐".into(), bg: false },
+                    crate::lyrics::Part { start: 0, dur: 0, text: "和头发".into(), bg: false },
+                ],
+                start: 123,
+                dur: 456,
+                ..Default::default()
+            }],
+            sync: crate::lyrics::Sync::Word,
+            provider: Provider::BLyricsRich,
+            language: Some("zh-CN".into()),
+            songwriters: vec![],
+            unison: None,
+        };
+        let converted = traditional_lyrics(&original);
+        assert_eq!(converted.lines[0].text, "音樂和頭髮");
+        assert_eq!(converted.lines[0].start, 123);
+        assert_eq!(converted.lines[0].dur, 456);
+        assert_eq!(converted.lines[0].parts.iter().map(|p| p.text.as_str()).collect::<String>(), "音樂和頭髮");
+    }
     /// Settings as eframe keeps them: strings by key.
     #[derive(Default)]
     struct Strings(HashMap<String, String>);
@@ -328,6 +464,21 @@ mod tests {
             self.0.remove(key);
         }
         fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn traditional_chinese_is_opt_in_and_survives_restart() {
+        assert!(!Prefs::load(&|_| None).traditional_chinese);
+
+        let mut p = Prefs::load(&|_| None);
+        p.traditional_chinese = true;
+        let mut storage = Strings::default();
+        p.save(&mut storage);
+        assert!(Prefs::load(&|k| storage.0.get(k).cloned()).traditional_chinese);
+
+        p.traditional_chinese = false;
+        p.save(&mut storage);
+        assert!(!Prefs::load(&|k| storage.0.get(k).cloned()).traditional_chinese);
     }
 
     #[test]
